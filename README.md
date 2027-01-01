@@ -1,88 +1,107 @@
-# GitPuller - a Github Organization Repository Cloner
+# GitPuller
 
-This is a Go application that uses the Github API to clone all the repositories in a given Github organization, and pull updates for all the cloned repositories.
+A Go command-line program that lists the repositories of a GitHub user or
+organisation through the GitHub REST API, clones them with `git`, packs them into
+a ZIP file and serves that file over HTTP.
 
-## Getting Started:
+## Which repositories are processed
 
-These instructions will get you a copy of the project up and running on your local machine for development and testing purposes.
+| Mode | Token | Repositories |
+|---|---|---|
+| `users` | none | Public repositories owned by the user |
+| `users` | your own account | Public and private repositories you own |
+| `users` | another account | Public repositories owned by that user |
+| `orgs` | none | Public repositories of the organisation |
+| `orgs` | set | Every repository of the organisation that the token can read |
 
-### Prerequisites:
+All result pages are read, and at most four repositories are cloned at a time.
 
-Before you can use this application, you need to have the following:
+## Requirements
 
-- Go 1.21 or higher
-- Docker 23.0 or higher
-- A Github account
-    - An active PAT [(Personal Access Token)](https://github.com/settings/personal-access-tokens) with the `repo` scope
+- Go 1.25 or later
+- Git 2.31 or later on the `PATH`
+- For private repositories, a GitHub
+  [personal access token](https://github.com/settings/tokens) with read access to
+  them
 
-> **⚠️** Note that **the PAT is optional** if the repositories you want to pull are public. If the repositories are private, you will need to create one and add it in the `.env` file.
-> 
-> PAT can be created by following the instructions in the [Github documentation](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token).
-
-### Setting up:
-
-To get started, clone this repository to your local machine:
-
-```bash
-git clone https://github.com/charafzellou/gitpuller
-```
-
-Change into the project directory:
+## Usage
 
 ```bash
-cd gitpuller
+git clone https://github.com/charafzellou/GitPuller
+cd GitPuller
+make init
 ```
 
-Create an environment file `.env` with your Github organization name and personal access token:
+`make init` creates `.env` from `.env.dist` if there is none, and runs
+`go mod tidy`. Edit `.env`:
 
 ```bash
-export MODE="users" ## 'users' or 'orgs'
-export PSEUDONAME="charafzellou" ## for example, 'octocat' for users or 'github' for orgs
-export PERSONAL_ACCESS_TOKEN="" ## make sure to set the appropriate scopes for your token, such as 'repo' and 'read:org'```
+MODE=users
+PSEUDONAME=octocat
+PERSONAL_ACCESS_TOKEN=your_token
 ```
 
-### Usage as a binary:
-
-To clone all the repositories in the organization using the Go binary directly, run the following command:
+Then run:
 
 ```bash
-make build
-make run
+make run     # or: make build, which writes bin/gitpuller
 ```
 
-The program will detect the repositories, pull them locally, then apply a `git pull --all` on them.
+The Makefile loads `.env`; the program itself only reads environment variables.
+Output paths are relative to `src/`, so if you run the built binary, start it from
+that directory.
 
-### Usage as a Docker container:
+| Variable | Required | Meaning |
+|---|---|---|
+| `MODE` | yes | `users` or `orgs` |
+| `PSEUDONAME` | yes | User or organisation name |
+| `PERSONAL_ACCESS_TOKEN` | no | GitHub token. Leave it empty or remove the line to work without one |
+| `LISTEN_ADDR` | no | Address of the download server, default `127.0.0.1:3000` |
 
-Build the Docker image with the following command:
+## What a run produces
+
+| Path | Contents |
+|---|---|
+| `assets/<name>/<repo>/` | Clone, checked out (detached HEAD) at the newest commit across its branches |
+| `assets/<name>/<timestamp>.csv` | Name, clone URL and private flag of each repository |
+| `assets/<name>.zip` | ZIP of `assets/<name>/`, including the `.git` folders |
+
+The program then keeps running and serves the ZIP at
+`http://localhost:3000/download` until you stop it.
+
+Running it again fetches into the existing clones. Local branches are not moved;
+new commits are in the `origin/*` branches and the checked out commit.
+
+## Limits
+
+- An error on any repository stops the whole run.
+- Without a token GitHub allows 60 API requests per hour. The program uses one
+  request per repository plus one per branch, so larger accounts need a token.
+
+## Security
+
+- The token is not printed. It is sent to `git` as an HTTP header through the
+  environment, so it is not written into the clones.
+- The download server has no authentication. It listens on `127.0.0.1` only.
+  If you change `LISTEN_ADDR`, anyone who can reach the port can download the ZIP,
+  including any private code in it.
+
+## Docker
 
 ```bash
 make docker-build
-```
-
-Run the Docker container from the image we created:
-
-```bash
 make docker-run
 ```
 
-This will start the application and clone all the repositories in the specified organization to a folder called `repositories` in the current directory.
+`docker-run` passes `MODE`, `PSEUDONAME` and `PERSONAL_ACCESS_TOKEN` from `.env`,
+writes to `assets/` in the repository and publishes the server on
+`127.0.0.1:3000`. Inside the container the server listens on all interfaces. On
+Linux the files in `assets/` belong to root.
 
-## Authors:
+## Author
 
-- **Charaf ZELLOU**
-    - [Github](https://github.com/charafzellou)
-    - [LinkedIn](https://linkedin.com/charafzellou)
+[Charaf Zellou](https://github.com/charafzellou)
 
-## Collaborators:
+## Licence
 
-- **Your name could be here, make a useful PR 😊**
-
-## Built With:
-
-- [Go](https://golang.org/) - The programming language used
-- [Docker](https://www.docker.com/) - Containerization platform
-
-## License:
-
-This project is licensed under the AGPL-3.0 License - see the [LICENSE](./LICENSE.md) file for details.
+GNU AGPL v3.0. See [`LICENSE.md`](LICENSE.md).
