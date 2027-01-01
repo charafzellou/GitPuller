@@ -1,0 +1,37 @@
+name: Docker image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Check that make init keeps an existing .env
+        run: |
+          echo "MODE=keep" > .env
+          make init
+          grep -qx "MODE=keep" .env
+          rm .env
+      - name: Build the image
+        run: make docker-build
+      - name: Start the container
+        # Without MODE the program must start and stop at its configuration check,
+        # so no request is sent to GitHub.
+        run: |
+          out=$(docker run --rm gitpuller 2>&1) && status=0 || status=$?
+          echo "$out"
+          test "$status" -eq 1
+          echo "$out" | grep -q "MODE environment variable not set"
+          docker run --rm gitpuller git --version
