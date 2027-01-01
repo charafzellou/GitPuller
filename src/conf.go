@@ -23,9 +23,9 @@ func setVarEnvs() (string, string, string) {
 	}
 
 	// normalize values in case .env contains quotes
-	mode = strings.TrimSpace(strings.Trim(mode, "\"'"))
-	pseudo = strings.TrimSpace(strings.Trim(pseudo, "\"'"))
-	token = strings.TrimSpace(strings.Trim(token, "\"'"))
+	mode = strings.TrimSpace(strings.Trim(strings.TrimSpace(mode), "\"'"))
+	pseudo = strings.TrimSpace(strings.Trim(strings.TrimSpace(pseudo), "\"'"))
+	token = strings.TrimSpace(strings.Trim(strings.TrimSpace(token), "\"'"))
 
 	// debug raw representation to catch hidden characters
 	fmt.Printf("DEBUG: mode raw value = %q\n", mode)

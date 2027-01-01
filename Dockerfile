@@ -1,23 +1,24 @@
-# Use an official Golang runtime as a parent image
-FROM golang:1.21.1-alpine
+FROM golang:1.25-alpine AS build
 
-# Set the working directory to /go/src/app
-WORKDIR /go/src/app
+WORKDIR /build
+COPY src/go.mod src/go.sum ./
+RUN go mod download
+COPY src/ ./
+RUN CGO_ENABLED=0 go build -o /gitpuller .
 
-# Copy the current directory contents into the container at /go/src/app
-COPY . .
+FROM alpine:3
 
-# Set the working directory to /go/src/app/src
-WORKDIR /go/src/app/src
+RUN apk add --no-cache ca-certificates git \
+	# assets/ may be a mounted folder owned by another user
+	&& git config --system safe.directory '*'
+COPY --from=build /gitpuller /usr/local/bin/gitpuller
 
-# Install any needed packages
-RUN go get github.com/joho/godotenv
+# The program writes to ../assets, relative to its working directory
+WORKDIR /app/src
+VOLUME ["/app/assets"]
 
-# Build the Go app
-RUN go build -o ../build .
+# Inside a container the server has to listen beyond localhost
+ENV LISTEN_ADDR=0.0.0.0:3000
+EXPOSE 3000
 
-# Set up a volume to store the cloned repositories
-VOLUME ["/go/src/app"]
-
-# Run the Go app when the container starts
-CMD ["./gitpuller"]
+CMD ["gitpuller"]

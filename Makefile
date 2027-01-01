@@ -1,10 +1,10 @@
-include .env
+-include .env
 export
 
 IMG-NAME=gitpuller
 
 help:
-	@echo "make init          :   gets the necessary godotenv Go library"
+	@echo "make init          :   creates .env if missing and tidies Go modules"
 	@echo "make build         :   builds the binary in Go"
 	@echo "make run           :   runs the source code in Go"
 	@echo "make docker-build  :   builds the docker image"
@@ -12,7 +12,7 @@ help:
 	@echo "make docker-clean  :   stops and deletes both the container and image"
 
 init:
-	@cp .env.dist .env
+	@test -f .env || cp .env.dist .env
 	@cd src/ && go mod tidy
 
 build:
@@ -27,7 +27,8 @@ docker-build:
 	@docker build -t ${IMG-NAME} .
 
 docker-run:
-	@docker run -p 8080:8080 -v "$(pwd)":/go/src/app ${IMG-NAME}
+	@docker run --rm -e MODE -e PSEUDONAME -e PERSONAL_ACCESS_TOKEN \
+		-p 127.0.0.1:3000:3000 -v "$(CURDIR)/assets":/app/assets ${IMG-NAME}
 
 docker-clean:
 	@docker stop $$(docker ps -q --filter "ancestor=${IMG-NAME}")
