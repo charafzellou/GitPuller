@@ -33,11 +33,9 @@ func setVarEnvs() (string, string, string) {
 	case "users":
 		fmt.Printf("You are pulling repositories for a USER under this configuration.\n")
 		fmt.Printf("Username to pull: %s\n", pseudo)
-		fmt.Printf("Personal Token used: %s\n", token)
 	case "orgs":
 		fmt.Printf("You are pulling repositories for an ORGANIZATION under this configuration.\n")
 		fmt.Printf("Organization to pull: %s\n", pseudo)
-		fmt.Printf("Personal Token used: %s\n", token)
 	default:
 		log.Fatal("MODE environment variable not set to either 'users' or 'orgs'")
 	}
