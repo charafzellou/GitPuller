@@ -1,13 +1,16 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -154,11 +157,8 @@ func cloneAndPullRepo(pseudo string, repo Repository, token string, wg *sync.Wai
 	fmt.Printf("%s repository path locally: %s\n", repo.Name, path)
 	_, err := os.Stat(path)
 	if os.IsNotExist(err) {
-		cloneCmd := exec.Command("git", "clone", repo.URL, path)
+		cloneCmd := gitCommand("", repo.URL, token, "clone", repo.URL, path)
 		fmt.Printf("Executing \"git clone %s %s\" command\n", repo.URL, path)
-		if repo.Private {
-			cloneCmd.Env = append(cloneCmd.Env, "GIT_ASKPASS=echo")
-		}
 		if out, err := cloneCmd.CombinedOutput(); err != nil {
 			log.Fatalf("Error cloning %s: %s\n%s", repo.Name, err.Error(), string(out))
 		}
@@ -166,16 +166,21 @@ func cloneAndPullRepo(pseudo string, repo Repository, token string, wg *sync.Wai
 		log.Fatalf("Error checking if %s exists: %s", path, err.Error())
 	}
 
-	// Execute a "git pull --all" command in the repository's directory
-	fmt.Printf("Executing \"git pull --all\" command in %s\n", repo.Name)
-	pullCmd := exec.Command("git", "pull", "--all")
-	pullCmd.Dir = path
-	if out, err := pullCmd.CombinedOutput(); err != nil {
-		log.Fatalf("Error pulling changes for %s: %s\n%s", repo.Name, err.Error(), string(out))
+	// Fetch only: the previous run left a detached HEAD, which "git pull" rejects
+	fmt.Printf("Executing \"git fetch --all\" command in %s\n", repo.Name)
+	fetchCmd := gitCommand(path, repo.URL, token, "fetch", "--all")
+	if out, err := fetchCmd.CombinedOutput(); err != nil {
+		log.Fatalf("Error fetching changes for %s: %s\n%s", repo.Name, err.Error(), string(out))
 	}
 
 	// Get the most recent commit
-	mostRecentCommit := getMostRecentCommit(pseudo, repo.Name, token).SHA
+	latest := getMostRecentCommit(pseudo, repo.Name, token)
+	if latest == nil {
+		fmt.Printf("%s has no branches, nothing to check out\n", repo.Name)
+		Separator()
+		return
+	}
+	mostRecentCommit := latest.SHA
 	fmt.Printf("Most recent commit for %s: %s\n", repo.Name, mostRecentCommit)
 	commitCmd := exec.Command("git", "checkout", mostRecentCommit)
 	commitCmd.Dir = path
@@ -185,4 +190,26 @@ func cloneAndPullRepo(pseudo string, repo Repository, token string, wg *sync.Wai
 
 	fmt.Printf("Pulled all changes for %s\n", repo.Name)
 	Separator()
+}
+
+// gitCommand builds a git command that authenticates with the token when it
+// talks to the host of repoURL. The header is passed through the environment so
+// it never appears in the process arguments or in the clone's config.
+func gitCommand(dir string, repoURL string, token string, args ...string) *exec.Cmd {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+
+	u, err := url.Parse(repoURL)
+	if token == "" || err != nil || u.Host == "" {
+		return cmd
+	}
+	n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	credentials := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	cmd.Env = append(cmd.Env,
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=http.%s://%s/.extraHeader", n, u.Scheme, u.Host),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=Authorization: Basic %s", n, credentials),
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
+	)
+	return cmd
 }
