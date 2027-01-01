@@ -3,56 +3,97 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 )
 
 func setURL(mode string, pseudo string, token string) string {
+	url := fmt.Sprintf("https://api.github.com/%s/%s/repos?type=owner&sort=updated&per_page=100", mode, pseudo)
+	if mode == "orgs" {
+		url = fmt.Sprintf("https://api.github.com/orgs/%s/repos?type=all&sort=updated&per_page=100", pseudo)
+	}
+
 	if token == "" {
 		fmt.Printf("No Personal Access Token was provided, so only public repositories will be cloned.\n")
-		url := fmt.Sprintf("https://api.github.com/%s/%s/repos?type=public&sort=updated&per_page=2", mode, pseudo)
-		fmt.Printf("URL for Public Repositories : %s\n", url)
-		return url
-	} else {
-		fmt.Printf("A Personal Access Token was provided, so only private repositories will be cloned.\n")
-		url := fmt.Sprintf("https://api.github.com/%s/%s/repos?type=private&sort=updated&per_page=2", mode, pseudo)
-		fmt.Printf("URL for Private Repositories : %s\n", url)
-		return url
+	} else if mode == "users" && isTokenOwner(pseudo, token) {
+		// /users/{name}/repos never lists private repositories
+		url = "https://api.github.com/user/repos?affiliation=owner&sort=updated&per_page=100"
 	}
+	fmt.Printf("URL for Repositories : %s\n", url)
+	return url
 }
 
-func getRepositories(url string, token string) []Repository {
-	client := &http.Client{}
+func isTokenOwner(pseudo string, token string) bool {
+	var user struct {
+		Login string `json:"login"`
+	}
+	getJSON("https://api.github.com/user", token, &user)
+	return strings.EqualFold(user.Login, pseudo)
+}
+
+// getJSON decodes one API response into result and returns the URL of the
+// next page, or "" on the last one.
+func getJSON(url string, token string, result any) string {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		log.Fatal("[getRepositories] http.NewRequest() failed due to the following reason: ", err)
+		log.Fatal("[getJSON] http.NewRequest() failed due to the following reason: ", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
+	if token != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		log.Fatal("[getRepositories] client.Do() failed due to the following reason: ", err)
+		log.Fatal("[getJSON] client.Do() failed due to the following reason: ", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("[getRepositories] HTTP error: %d", resp.StatusCode)
+		log.Fatalf("[getJSON] HTTP error: %d for %s", resp.StatusCode, url)
 	}
 
-	// Decode the JSON response into a slice of Repository structs
-	var repositories []Repository
-	err = json.NewDecoder(resp.Body).Decode(&repositories)
+	err = json.NewDecoder(resp.Body).Decode(result)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[getJSON] Error decoding the response of %s: %s", url, err.Error())
 	}
+	return nextPage(resp.Header.Get("Link"))
+}
+
+func nextPage(link string) string {
+	for _, part := range strings.Split(link, ",") {
+		target, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.Contains(params, `rel="next"`) {
+			next := strings.Trim(target, "<>")
+			// the token goes with the request, so never leave the API host
+			if !strings.HasPrefix(next, "https://api.github.com/") {
+				log.Fatalf("[nextPage] Unexpected next page URL: %s", next)
+			}
+			return next
+		}
+	}
+	return ""
+}
+
+func getAllPages[T any](url string, token string) []T {
+	var all []T
+	for url != "" {
+		var page []T
+		url = getJSON(url, token, &page)
+		all = append(all, page...)
+	}
+	return all
+}
+
+func getRepositories(url string, token string) []Repository {
+	repositories := getAllPages[Repository](url, token)
 
 	// If no repositories are found, exit the program
 	if len(repositories) == 0 {
@@ -65,70 +106,18 @@ func getRepositories(url string, token string) []Repository {
 }
 
 func getMostRecentCommit(pseudo string, repo string, token string) *Commit {
-	client := &http.Client{}
-
 	fmt.Printf("Getting most recent commit for %s\n", repo)
-	branch_url := fmt.Sprintf("https://api.github.com/repos/%s/%s/branches", pseudo, repo)
+	branch_url := fmt.Sprintf("https://api.github.com/repos/%s/%s/branches?per_page=100", pseudo, repo)
 	fmt.Printf("Branch URL: %s\n", branch_url)
-	req, err := http.NewRequest("GET", branch_url, nil)
-	if err != nil {
-		log.Fatalf("[getMostRecentCommit] Error creating request for %s: %s", repo, err.Error())
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Fatalf("[getMostRecentBranch] Error getting branches for %s: %s", repo, err.Error())
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("[getMostRecentBranch] HTTP error: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Fatalf("[getMostRecentBranch] Error reading response body: %s", err.Error())
-	}
-
-	var branches []Branch
-	json_err := json.Unmarshal(body, &branches)
-	if json_err != nil {
-		log.Fatalf("[getMostRecentBranch] Error unmarshalling response body: %s", err.Error())
-	}
+	branches := getAllPages[Branch](branch_url, token)
 
 	var mostRecentCommit *Commit
 	var mostRecentDate time.Time
 	for _, branch := range branches {
 		commit_url := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s", pseudo, repo, branch.Name)
 		fmt.Printf("Commit URL: %s\n", commit_url)
-		req, err := http.NewRequest("GET", commit_url, nil)
-		if err != nil {
-			log.Fatalf("[getMostRecentCommit] Error creating request for %s: %s", branch.Name, err.Error())
-		}
-		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Fatalf("[getMostRecentCommit] Error getting commit for %s: %s", branch.Name, err.Error())
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			log.Fatalf("[getMostRecentCommit] HTTP error: %d", resp.StatusCode)
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			log.Fatalf("[getMostRecentCommit] Error reading response body: %s", err.Error())
-		}
-
 		var commit Commit
-		json.Unmarshal(body, &commit)
+		getJSON(commit_url, token, &commit)
 
 		commitDate, err := time.Parse(time.RFC3339, commit.Commit.Author.Date)
 		if err != nil {
