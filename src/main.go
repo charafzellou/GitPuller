@@ -22,10 +22,15 @@ func main() {
 	wg.Add(1)
 	go writeCSV(pseudo, repositories, &wg)
 
+	slots := make(chan struct{}, 4) // limit parallel clones and API calls
 	for _, repo := range repositories {
 		wg.Add(1)
+		slots <- struct{}{}
 		fmt.Printf("Cloning %s...\n", repo.Name)
-		go cloneAndPullRepo(pseudo, repo, token, &wg)
+		go func() {
+			defer func() { <-slots }()
+			cloneAndPullRepo(pseudo, repo, token, &wg)
+		}()
 	}
 	wg.Wait()
 	Separator()
