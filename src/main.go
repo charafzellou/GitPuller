@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"log"
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/gofiber/fiber/v2"
@@ -42,5 +45,16 @@ func main() {
 		return c.Download(fmt.Sprintf("../assets/%s.zip", pseudo))
 	})
 	fmt.Printf("Exposing the zip to be download at path: %s\n", downloadPath)
-	fiberApp.Listen(":3000")
+	log.Fatal(fiberApp.Listen(listenAddress()))
+}
+
+// listenAddress keeps the download server on the local machine unless
+// LISTEN_ADDR says otherwise: it serves the archive without authentication.
+func listenAddress() string {
+	// .env values loaded by make can carry quotes and trailing spaces
+	addr := strings.Trim(strings.TrimSpace(os.Getenv("LISTEN_ADDR")), "\"'")
+	if addr == "" {
+		return "127.0.0.1:3000"
+	}
+	return addr
 }
