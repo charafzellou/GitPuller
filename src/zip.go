@@ -31,17 +31,23 @@ func zipRepositoriesFolder(pseudo string) {
 			log.Fatalf("filepath.Walk() failed : %s", err)
 		}
 
+		// Name the entry relative to the folder, which has no entry itself
+		name, err := filepath.Rel(input_folder, filePath)
+		if err != nil {
+			log.Fatalf("filepath.Rel() failed : %s", err)
+		}
+		if name == "." {
+			return nil
+		}
+
 		// Create a new file header
 		fileHeader, err := zip.FileInfoHeader(fileInfo)
 		if err != nil {
 			log.Fatalf("zip.FileInfoHeader() failed : %s", err)
 		}
-
-		// Set the name of the file within the ZIP archive
-		// fileHeader.Name, err = filepath.Rel(input_folder, filePath)
-		fileHeader.Name = filepath.ToSlash(filePath[len(input_folder):])
-		if err != nil {
-			log.Fatalf("filepath.Rel() failed : %s", err)
+		fileHeader.Name = filepath.ToSlash(name)
+		if fileInfo.IsDir() {
+			fileHeader.Name += "/"
 		}
 
 		// Create a writer for the file within the ZIP archive
